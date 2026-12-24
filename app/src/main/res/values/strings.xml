@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Thermal Control</string>
+    <string name="subtitle">Allwinner A33  •  Kernel V5</string>
+    <string name="critical_badge">Critical Shutdown: 110°C (Hardware Protected)</string>
+</resources>

@@ -1,0 +1,146 @@
+package com.a33.thermalcontrol;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+public final class ThermalConfig {
+    public static final String PREFS_NAME = "thermal_control_prefs";
+
+    private static final String KEY_CPU_MAX_KHZ = "cpu_max_khz";
+    private static final String KEY_GPU_MHZ = "gpu_mhz";
+    private static final String KEY_GPU_TEMPCTRL = "gpu_tempctrl";
+    private static final String KEY_RAM_LOCKED = "ram_locked";
+    private static final String KEY_THERMAL_TRIP0 = "thermal_trip0";
+    private static final String KEY_GOVERNOR = "governor";
+    private static final String KEY_APPLY_ON_BOOT = "apply_on_boot";
+    private static final String KEY_ACTIVE_PROFILE = "active_profile";
+
+    public static final String PROFILE_COOL = "cool";
+    public static final String PROFILE_BALANCED = "balanced";
+    public static final String PROFILE_GAMING = "gaming";
+    public static final String PROFILE_CUSTOM = "custom";
+
+    public static final int[] CPU_OPTIONS_KHZ = {648000, 816000, 1008000, 1200000, 1344000};
+    public static final int[] GPU_OPTIONS_MHZ = {144, 240, 384, 408};
+
+    public static final int THERMAL_MIN = 55;
+    public static final int THERMAL_MAX = 95;
+
+    public int cpuMaxKhz;
+    public int gpuMhz;
+    public boolean gpuTempCtrl;
+    public boolean ramLocked;
+    public int thermalTrip0;
+    public String governor;
+    public boolean applyOnBoot;
+    public String activeProfile;
+
+    public ThermalConfig() {
+        this.cpuMaxKhz = 1200000;
+        this.gpuMhz = 384;
+        this.gpuTempCtrl = true;
+        this.ramLocked = false;
+        this.thermalTrip0 = 75;
+        this.governor = "interactive";
+        this.applyOnBoot = false;
+        this.activeProfile = PROFILE_BALANCED;
+    }
+
+    public static ThermalConfig profileCool(boolean keepBoot, boolean keepGpuTempCtrl) {
+        ThermalConfig c = new ThermalConfig();
+        c.cpuMaxKhz = 816000;
+        c.gpuMhz = 240;
+        c.gpuTempCtrl = keepGpuTempCtrl;
+        c.ramLocked = false;
+        c.thermalTrip0 = 65;
+        c.governor = "interactive";
+        c.applyOnBoot = keepBoot;
+        c.activeProfile = PROFILE_COOL;
+        return c;
+    }
+
+    public static ThermalConfig profileBalanced(boolean keepBoot, boolean keepGpuTempCtrl) {
+        ThermalConfig c = new ThermalConfig();
+        c.cpuMaxKhz = 1200000;
+        c.gpuMhz = 384;
+        c.gpuTempCtrl = keepGpuTempCtrl;
+        c.ramLocked = false;
+        c.thermalTrip0 = 75;
+        c.governor = "interactive";
+        c.applyOnBoot = keepBoot;
+        c.activeProfile = PROFILE_BALANCED;
+        return c;
+    }
+
+    public static ThermalConfig profileGaming(boolean keepBoot, boolean keepGpuTempCtrl) {
+        ThermalConfig c = new ThermalConfig();
+        c.cpuMaxKhz = 1344000;
+        c.gpuMhz = 408;
+        c.gpuTempCtrl = keepGpuTempCtrl;
+        c.ramLocked = true;
+        c.thermalTrip0 = 88;
+        c.governor = "interactive";
+        c.applyOnBoot = keepBoot;
+        c.activeProfile = PROFILE_GAMING;
+        return c;
+    }
+
+    public static ThermalConfig load(Context ctx) {
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        ThermalConfig c = new ThermalConfig();
+        c.cpuMaxKhz = sp.getInt(KEY_CPU_MAX_KHZ, 1200000);
+        c.gpuMhz = sp.getInt(KEY_GPU_MHZ, 384);
+        c.gpuTempCtrl = sp.getBoolean(KEY_GPU_TEMPCTRL, true);
+        c.ramLocked = sp.getBoolean(KEY_RAM_LOCKED, false);
+        c.thermalTrip0 = sp.getInt(KEY_THERMAL_TRIP0, 75);
+        c.governor = sp.getString(KEY_GOVERNOR, "interactive");
+        c.applyOnBoot = sp.getBoolean(KEY_APPLY_ON_BOOT, false);
+        c.activeProfile = sp.getString(KEY_ACTIVE_PROFILE, PROFILE_CUSTOM);
+        return c;
+    }
+
+    public static ThermalConfig readFromLiveSysfs(Context ctx) {
+        ThermalConfig saved = load(ctx);
+        ThermalConfig c = new ThermalConfig();
+        int cpuMax = SysfsHelper.readCpuMaxKhz();
+        int gpuMhz = SysfsHelper.readGpuMhz();
+        int ramMin = SysfsHelper.readDdrMinKhz();
+        int trip0 = SysfsHelper.readTrip0C();
+
+        c.cpuMaxKhz = cpuMax > 0 ? cpuMax : saved.cpuMaxKhz;
+        c.gpuMhz = gpuMhz > 0 ? gpuMhz : saved.gpuMhz;
+        c.gpuTempCtrl = SysfsHelper.readGpuTempCtrl();
+        c.ramLocked = ramMin >= SysfsHelper.RAM_MAX_KHZ;
+        c.thermalTrip0 = (trip0 >= THERMAL_MIN && trip0 <= THERMAL_MAX) ? trip0 : saved.thermalTrip0;
+        c.governor = "interactive";
+        c.applyOnBoot = saved.applyOnBoot;
+        c.activeProfile = detectProfile(c);
+        return c;
+    }
+
+    public static String detectProfile(ThermalConfig c) {
+        if (c.cpuMaxKhz == 816000 && c.gpuMhz == 240 && !c.ramLocked && c.thermalTrip0 == 65) {
+            return PROFILE_COOL;
+        }
+        if (c.cpuMaxKhz == 1200000 && c.gpuMhz == 384 && !c.ramLocked && c.thermalTrip0 == 75) {
+            return PROFILE_BALANCED;
+        }
+        if (c.cpuMaxKhz == 1344000 && c.gpuMhz == 408 && c.ramLocked && c.thermalTrip0 == 88) {
+            return PROFILE_GAMING;
+        }
+        return PROFILE_CUSTOM;
+    }
+
+    public void save(Context ctx) {
+        SharedPreferences.Editor ed = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit();
+        ed.putInt(KEY_CPU_MAX_KHZ, cpuMaxKhz);
+        ed.putInt(KEY_GPU_MHZ, gpuMhz);
+        ed.putBoolean(KEY_GPU_TEMPCTRL, gpuTempCtrl);
+        ed.putBoolean(KEY_RAM_LOCKED, ramLocked);
+        ed.putInt(KEY_THERMAL_TRIP0, thermalTrip0);
+        ed.putString(KEY_GOVERNOR, governor == null ? "interactive" : governor);
+        ed.putBoolean(KEY_APPLY_ON_BOOT, applyOnBoot);
+        ed.putString(KEY_ACTIVE_PROFILE, activeProfile == null ? PROFILE_CUSTOM : activeProfile);
+        ed.apply();
+    }
+}
