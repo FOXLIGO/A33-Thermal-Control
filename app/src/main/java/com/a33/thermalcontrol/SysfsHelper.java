@@ -20,7 +20,9 @@ public final class SysfsHelper {
     public static final String THERMAL_TRIP_2 = "/sys/class/thermal/thermal_zone0/trip_point_2_temp";
 
     public static final String CPU_CUR_FREQ = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
+    public static final String CPU_MIN_FREQ = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq";
     public static final String CPU_MAX_FREQ = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq";
+    public static final String CPU_AVAIL_FREQS = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies";
     public static final String CPU_GOVERNOR = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor";
     public static final String SUNXI_ROOMAGE = "/sys/devices/platform/sunxi-budget-cooling/roomage";
 
@@ -150,8 +152,36 @@ public final class SysfsHelper {
         return parseFirstInt(readFirstLine(CPU_CUR_FREQ), -1);
     }
 
+    public static int readCpuMinKhz() {
+        return parseFirstInt(readFirstLine(CPU_MIN_FREQ), -1);
+    }
+
     public static int readCpuMaxKhz() {
         return parseFirstInt(readFirstLine(CPU_MAX_FREQ), -1);
+    }
+
+    public static int[] readAvailableCpuFreqsKhz() {
+        String raw = readFirstLine(CPU_AVAIL_FREQS);
+        if (raw == null || raw.isEmpty()) {
+            return ThermalConfig.CPU_FALLBACK_KHZ;
+        }
+        String[] parts = raw.trim().split("\\s+");
+        java.util.ArrayList<Integer> list = new java.util.ArrayList<Integer>(parts.length);
+        for (String p : parts) {
+            int val = parseFirstInt(p, -1);
+            if (val > 0 && val <= ThermalConfig.CPU_SAFE_MAX_KHZ && !list.contains(val)) {
+                list.add(val);
+            }
+        }
+        if (list.isEmpty()) {
+            return ThermalConfig.CPU_FALLBACK_KHZ;
+        }
+        java.util.Collections.sort(list);
+        int[] out = new int[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            out[i] = list.get(i);
+        }
+        return out;
     }
 
     public static int readRoomageMaxKhz() {
@@ -311,16 +341,19 @@ public final class SysfsHelper {
     }
 
     public static ApplyResult applyConfig(ThermalConfig cfg) {
+        cfg.clamp();
         StringBuilder details = new StringBuilder();
         boolean allOk = true;
 
         // CRITICAL WRITE ORDER:
-        // 1. Write roomage ceiling FIRST ("0 0 0 0 <khz> 4 0 0")
-        // 2. Write cpu0 scaling_max_freq SECOND ("<khz>")
+        // 1. Write roomage ceiling FIRST ("0 0 0 0 <max> 4 0 0")
+        // 2. Write cpu0 scaling_max_freq SECOND
+        // 3. Write cpu0 scaling_min_freq THIRD
         String roomageVal = "0 0 0 0 " + cfg.cpuMaxKhz + " 4 0 0";
         boolean roomageOk = writeNode(SUNXI_ROOMAGE, roomageVal);
         boolean cpuMaxOk = writeNode(CPU_MAX_FREQ, String.valueOf(cfg.cpuMaxKhz));
-        if (!roomageOk || !cpuMaxOk) {
+        boolean cpuMinOk = writeNode(CPU_MIN_FREQ, String.valueOf(cfg.cpuMinKhz));
+        if (!roomageOk || !cpuMaxOk || !cpuMinOk) {
             allOk = false;
             details.append("CPU write err; ");
         }
@@ -341,17 +374,15 @@ public final class SysfsHelper {
             details.append("GPU write err; ");
         }
 
-        // RAM DDR freq:
-        // Locked max: raise max first, then min. Dynamic: lower min first, then set max.
+        // RAM DDR freq: write max first when raising, min first when lowering
+        int curRamMax = readDdrMaxKhz();
         boolean ramOk;
-        if (cfg.ramLocked) {
-            boolean m1 = writeNode(DDR_MAX_FREQ, String.valueOf(RAM_MAX_KHZ));
-            boolean m2 = writeNode(DDR_MIN_FREQ, String.valueOf(RAM_MAX_KHZ));
-            ramOk = m1 && m2;
+        if (cfg.ramMinKhz > curRamMax && curRamMax > 0) {
+            ramOk = writeNode(DDR_MAX_FREQ, String.valueOf(cfg.ramMaxKhz))
+                    && writeNode(DDR_MIN_FREQ, String.valueOf(cfg.ramMinKhz));
         } else {
-            boolean m1 = writeNode(DDR_MIN_FREQ, String.valueOf(RAM_MIN_DYNAMIC_KHZ));
-            boolean m2 = writeNode(DDR_MAX_FREQ, String.valueOf(RAM_MAX_KHZ));
-            ramOk = m1 && m2;
+            ramOk = writeNode(DDR_MIN_FREQ, String.valueOf(cfg.ramMinKhz))
+                    && writeNode(DDR_MAX_FREQ, String.valueOf(cfg.ramMaxKhz));
         }
         if (!ramOk) {
             allOk = false;
@@ -369,6 +400,7 @@ public final class SysfsHelper {
         }
 
         // Read back live values to verify
+        int liveCpuMin = readCpuMinKhz();
         int liveCpuKhz = readCpuMaxKhz();
         int liveRoomageKhz = readRoomageMaxKhz();
         int liveGpuMhz = readGpuMhz();
@@ -377,20 +409,20 @@ public final class SysfsHelper {
         int liveTrip0 = readTrip0C();
         int liveTrip1 = readTrip1C();
 
-        int expectedRamMin = cfg.ramLocked ? RAM_MAX_KHZ : RAM_MIN_DYNAMIC_KHZ;
         boolean verified = allOk
                 && liveCpuKhz == cfg.cpuMaxKhz
+                && (liveCpuMin == -1 || liveCpuMin == cfg.cpuMinKhz)
                 && (liveRoomageKhz == -1 || liveRoomageKhz == cfg.cpuMaxKhz)
                 && liveGpuMhz == cfg.gpuMhz
-                && liveRamMin == expectedRamMin
-                && liveRamMax == RAM_MAX_KHZ
+                && liveRamMin == cfg.ramMinKhz
+                && liveRamMax == cfg.ramMaxKhz
                 && liveTrip0 == trip0
                 && liveTrip1 == trip1;
 
         String summary = String.format(
-                "CPU %d/%d MHz | GPU %d MHz | RAM %d-%d MHz | Trip %d/%d°C",
+                "CPU %d-%d MHz | GPU %d MHz | RAM %d-%d MHz | Trip %d/%d°C",
+                liveCpuMin > 0 ? liveCpuMin / 1000 : -1,
                 liveCpuKhz > 0 ? liveCpuKhz / 1000 : -1,
-                liveRoomageKhz > 0 ? liveRoomageKhz / 1000 : -1,
                 liveGpuMhz,
                 liveRamMin > 0 ? liveRamMin / 1000 : -1,
                 liveRamMax > 0 ? liveRamMax / 1000 : -1,

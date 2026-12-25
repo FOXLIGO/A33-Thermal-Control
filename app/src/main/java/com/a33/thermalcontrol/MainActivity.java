@@ -19,6 +19,8 @@ public class MainActivity extends Activity {
     private final StringBuilder sb = new StringBuilder(96);
     private final int[] memStats = new int[2];
     private final int[] zramStats = new int[2];
+
+    private int[] cpuFreqsKhz;
     private ThermalConfig config;
     private boolean updatingUi = false;
 
@@ -41,13 +43,18 @@ public class MainActivity extends Activity {
     private View cardBalanced;
     private View cardGaming;
 
-    // CPU & GPU chips
-    private Button[] cpuButtons;
+    // CPU Min/Max SeekBars
+    private TextView tvCpuRangeLabel;
+    private SeekBar seekCpuMin;
+    private SeekBar seekCpuMax;
+
+    // GPU chips (144, 240, 312, 384, 408)
     private Button[] gpuButtons;
 
-    // RAM toggle buttons
-    private Button btnRamDynamic;
-    private Button btnRamLocked;
+    // RAM Min/Max SeekBars
+    private TextView tvRamRangeLabel;
+    private SeekBar seekRamMin;
+    private SeekBar seekRamMax;
 
     // Switches & thermal seekbar
     private Switch switchGpuTempCtrl;
@@ -73,6 +80,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        cpuFreqsKhz = SysfsHelper.readAvailableCpuFreqsKhz();
         bindViews();
         config = ThermalConfig.readFromLiveSysfs(this);
         syncControlsFromConfig();
@@ -121,23 +129,25 @@ public class MainActivity extends Activity {
         cardBalanced = findViewById(R.id.card_profile_balanced);
         cardGaming = findViewById(R.id.card_profile_gaming);
 
-        cpuButtons = new Button[] {
-                (Button) findViewById(R.id.btn_cpu_648),
-                (Button) findViewById(R.id.btn_cpu_816),
-                (Button) findViewById(R.id.btn_cpu_1008),
-                (Button) findViewById(R.id.btn_cpu_1200),
-                (Button) findViewById(R.id.btn_cpu_1344)
-        };
+        tvCpuRangeLabel = (TextView) findViewById(R.id.tv_cpu_range_label);
+        seekCpuMin = (SeekBar) findViewById(R.id.seek_cpu_min);
+        seekCpuMax = (SeekBar) findViewById(R.id.seek_cpu_max);
+        seekCpuMin.setMax(cpuFreqsKhz.length - 1);
+        seekCpuMax.setMax(cpuFreqsKhz.length - 1);
 
         gpuButtons = new Button[] {
                 (Button) findViewById(R.id.btn_gpu_144),
                 (Button) findViewById(R.id.btn_gpu_240),
+                (Button) findViewById(R.id.btn_gpu_312),
                 (Button) findViewById(R.id.btn_gpu_384),
                 (Button) findViewById(R.id.btn_gpu_408)
         };
 
-        btnRamDynamic = (Button) findViewById(R.id.btn_ram_dynamic);
-        btnRamLocked = (Button) findViewById(R.id.btn_ram_locked);
+        tvRamRangeLabel = (TextView) findViewById(R.id.tv_ram_range_label);
+        seekRamMin = (SeekBar) findViewById(R.id.seek_ram_min);
+        seekRamMax = (SeekBar) findViewById(R.id.seek_ram_max);
+        seekRamMin.setMax(ThermalConfig.RAM_OPTIONS_KHZ.length - 1);
+        seekRamMax.setMax(ThermalConfig.RAM_OPTIONS_KHZ.length - 1);
 
         switchGpuTempCtrl = (Switch) findViewById(R.id.switch_gpu_tempctrl);
         seekThermal = (SeekBar) findViewById(R.id.seek_thermal);
@@ -155,6 +165,8 @@ public class MainActivity extends Activity {
         btnBoostCharge.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                config.boostCharge900 = true;
+                config.save(MainActivity.this);
                 boolean ok = SysfsHelper.boostCharge900mA();
                 updateTelemetry();
                 int liveMa = SysfsHelper.readChgLimitMa();
@@ -171,7 +183,7 @@ public class MainActivity extends Activity {
         cardCool.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                config = ThermalConfig.profileCool(config.applyOnBoot, config.gpuTempCtrl);
+                config = ThermalConfig.profileCool(config.applyOnBoot, config.gpuTempCtrl, config.boostCharge900);
                 syncControlsFromConfig();
                 applyAndReport("Reading / Cool");
             }
@@ -180,32 +192,60 @@ public class MainActivity extends Activity {
         cardBalanced.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                config = ThermalConfig.profileBalanced(config.applyOnBoot, config.gpuTempCtrl);
+                config = ThermalConfig.profileBalanced(config.applyOnBoot, config.gpuTempCtrl, config.boostCharge900);
                 syncControlsFromConfig();
-                applyAndReport("Balanced");
+                applyAndReport("Balanced (Daily)");
             }
         });
 
         cardGaming.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                config = ThermalConfig.profileGaming(config.applyOnBoot, config.gpuTempCtrl);
+                config = ThermalConfig.profileGaming(config.applyOnBoot, config.gpuTempCtrl, config.boostCharge900);
                 syncControlsFromConfig();
                 applyAndReport("Max Gaming");
             }
         });
 
-        for (int i = 0; i < cpuButtons.length; i++) {
-            final int khz = ThermalConfig.CPU_OPTIONS_KHZ[i];
-            cpuButtons[i].setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    config.cpuMaxKhz = khz;
-                    config.activeProfile = ThermalConfig.detectProfile(config);
-                    syncControlsFromConfig();
+        seekCpuMin.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser || updatingUi) return;
+                int minVal = cpuFreqsKhz[progress];
+                if (minVal > config.cpuMaxKhz) {
+                    config.cpuMaxKhz = minVal;
+                    updatingUi = true;
+                    seekCpuMax.setProgress(progress);
+                    updatingUi = false;
                 }
-            });
-        }
+                config.cpuMinKhz = minVal;
+                config.activeProfile = ThermalConfig.detectProfile(config);
+                updateCpuRangeLabel();
+                updateProfileHighlights();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+
+        seekCpuMax.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser || updatingUi) return;
+                int maxVal = cpuFreqsKhz[progress];
+                if (maxVal < config.cpuMinKhz) {
+                    config.cpuMinKhz = maxVal;
+                    updatingUi = true;
+                    seekCpuMin.setProgress(progress);
+                    updatingUi = false;
+                }
+                config.cpuMaxKhz = maxVal;
+                config.activeProfile = ThermalConfig.detectProfile(config);
+                updateCpuRangeLabel();
+                updateProfileHighlights();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
 
         for (int i = 0; i < gpuButtons.length; i++) {
             final int mhz = ThermalConfig.GPU_OPTIONS_MHZ[i];
@@ -219,22 +259,44 @@ public class MainActivity extends Activity {
             });
         }
 
-        btnRamDynamic.setOnClickListener(new View.OnClickListener() {
+        seekRamMin.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
-            public void onClick(View v) {
-                config.ramLocked = false;
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser || updatingUi) return;
+                int minVal = ThermalConfig.RAM_OPTIONS_KHZ[progress];
+                if (minVal > config.ramMaxKhz) {
+                    config.ramMaxKhz = minVal;
+                    updatingUi = true;
+                    seekRamMax.setProgress(progress);
+                    updatingUi = false;
+                }
+                config.ramMinKhz = minVal;
                 config.activeProfile = ThermalConfig.detectProfile(config);
-                syncControlsFromConfig();
+                updateRamRangeLabel();
+                updateProfileHighlights();
             }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
-        btnRamLocked.setOnClickListener(new View.OnClickListener() {
+        seekRamMax.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
-            public void onClick(View v) {
-                config.ramLocked = true;
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser || updatingUi) return;
+                int maxVal = ThermalConfig.RAM_OPTIONS_KHZ[progress];
+                if (maxVal < config.ramMinKhz) {
+                    config.ramMinKhz = maxVal;
+                    updatingUi = true;
+                    seekRamMin.setProgress(progress);
+                    updatingUi = false;
+                }
+                config.ramMaxKhz = maxVal;
                 config.activeProfile = ThermalConfig.detectProfile(config);
-                syncControlsFromConfig();
+                updateRamRangeLabel();
+                updateProfileHighlights();
             }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
         switchGpuTempCtrl.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -249,7 +311,7 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 int t0 = ThermalConfig.THERMAL_MIN + progress;
-                int t1 = Math.min(t0 + 8, 100);
+                int t1 = Math.min(t0 + (t0 == 88 ? 8 : 10), 100);
                 tvThermalLabel.setText("Trip0: " + t0 + "°C  •  Trip1: " + t1 + "°C");
                 if (fromUser && !updatingUi) {
                     config.thermalTrip0 = t0;
@@ -257,12 +319,8 @@ public class MainActivity extends Activity {
                     updateProfileHighlights();
                 }
             }
-
-            @Override
-            public void onStartTrackingTouch(SeekBar seekBar) {}
-
-            @Override
-            public void onStopTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
         });
 
         switchBoot.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
@@ -287,14 +345,12 @@ public class MainActivity extends Activity {
 
     private void syncControlsFromConfig() {
         updatingUi = true;
+        config.clamp();
         updateProfileHighlights();
 
-        for (int i = 0; i < cpuButtons.length; i++) {
-            boolean selected = ThermalConfig.CPU_OPTIONS_KHZ[i] == config.cpuMaxKhz;
-            cpuButtons[i].setBackgroundResource(
-                    selected ? R.drawable.bg_chip_active_cyan : R.drawable.bg_chip_idle);
-            cpuButtons[i].setTextColor(selected ? 0xFF22D3EE : 0xFFCBD5E1);
-        }
+        seekCpuMin.setProgress(nearestIndex(cpuFreqsKhz, config.cpuMinKhz));
+        seekCpuMax.setProgress(nearestIndex(cpuFreqsKhz, config.cpuMaxKhz));
+        updateCpuRangeLabel();
 
         for (int i = 0; i < gpuButtons.length; i++) {
             boolean selected = ThermalConfig.GPU_OPTIONS_MHZ[i] == config.gpuMhz;
@@ -303,23 +359,40 @@ public class MainActivity extends Activity {
             gpuButtons[i].setTextColor(selected ? 0xFFF97316 : 0xFFCBD5E1);
         }
 
-        btnRamDynamic.setBackgroundResource(
-                !config.ramLocked ? R.drawable.bg_chip_active_cyan : R.drawable.bg_chip_idle);
-        btnRamDynamic.setTextColor(!config.ramLocked ? 0xFF22D3EE : 0xFFCBD5E1);
-
-        btnRamLocked.setBackgroundResource(
-                config.ramLocked ? R.drawable.bg_chip_active_orange : R.drawable.bg_chip_idle);
-        btnRamLocked.setTextColor(config.ramLocked ? 0xFFF97316 : 0xFFCBD5E1);
+        seekRamMin.setProgress(nearestIndex(ThermalConfig.RAM_OPTIONS_KHZ, config.ramMinKhz));
+        seekRamMax.setProgress(nearestIndex(ThermalConfig.RAM_OPTIONS_KHZ, config.ramMaxKhz));
+        updateRamRangeLabel();
 
         switchGpuTempCtrl.setChecked(config.gpuTempCtrl);
 
         int clamped = Math.max(ThermalConfig.THERMAL_MIN, Math.min(ThermalConfig.THERMAL_MAX, config.thermalTrip0));
         seekThermal.setProgress(clamped - ThermalConfig.THERMAL_MIN);
-        int t1 = Math.min(clamped + 8, 100);
+        int t1 = Math.min(clamped + (clamped == 88 ? 8 : 10), 100);
         tvThermalLabel.setText("Trip0: " + clamped + "°C  •  Trip1: " + t1 + "°C");
 
         switchBoot.setChecked(config.applyOnBoot);
         updatingUi = false;
+    }
+
+    private void updateCpuRangeLabel() {
+        tvCpuRangeLabel.setText((config.cpuMinKhz / 1000) + " – " + (config.cpuMaxKhz / 1000) + " MHz");
+    }
+
+    private void updateRamRangeLabel() {
+        tvRamRangeLabel.setText((config.ramMinKhz / 1000) + " – " + (config.ramMaxKhz / 1000) + " MHz");
+    }
+
+    private static int nearestIndex(int[] arr, int target) {
+        int best = 0;
+        int bestDiff = Math.abs(arr[0] - target);
+        for (int i = 1; i < arr.length; i++) {
+            int d = Math.abs(arr[i] - target);
+            if (d < bestDiff) {
+                bestDiff = d;
+                best = i;
+            }
+        }
+        return best;
     }
 
     private void updateProfileHighlights() {
@@ -342,7 +415,7 @@ public class MainActivity extends Activity {
 
         Toast.makeText(
                 this,
-                res.verified ? label + " applied & verified" : label + " partial apply — check banner",
+                res.verified ? label + " saved & verified" : label + " partial apply — check banner",
                 Toast.LENGTH_SHORT
         ).show();
     }
@@ -399,7 +472,6 @@ public class MainActivity extends Activity {
           .append(" MB");
         tvMemValue.setText(sb.toString());
 
-        // Battery Health & AXP223 Voltage
         int batCap = SysfsHelper.readBatteryCapacity();
         int batMv = SysfsHelper.readBatteryVoltageMv();
         int batMa = SysfsHelper.readBatteryCurrentMa();
@@ -417,11 +489,11 @@ public class MainActivity extends Activity {
             sb.append(frac).append('V');
             tvBatVolt.setText(sb.toString());
             if (batMv < 3400) {
-                tvBatVolt.setTextColor(0xFFEF4444); // Critical red sag near 3.30V cutoff
+                tvBatVolt.setTextColor(0xFFEF4444);
             } else if (batMv < 3500) {
-                tvBatVolt.setTextColor(0xFFF59E0B); // Amber voltage sag warning
+                tvBatVolt.setTextColor(0xFFF59E0B);
             } else {
-                tvBatVolt.setTextColor(0xFF22D3EE); // Healthy cyan
+                tvBatVolt.setTextColor(0xFF22D3EE);
             }
         } else {
             tvBatVolt.setText("-.--V");
