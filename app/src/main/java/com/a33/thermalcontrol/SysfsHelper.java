@@ -352,9 +352,46 @@ public final class SysfsHelper {
         return parseFirstInt(readFirstLine(LCD_BACKLIGHT), -1);
     }
 
+    /**
+     * Runs a shell command via Allwinner's /system/xbin/su using stdin pipe
+     * (avoids direct-execvp failures with shell built-ins like echo/redirection).
+     */
+    public static boolean runRootCommand(String shellCmd) {
+        String suBin = new File("/system/xbin/su").exists() ? "/system/xbin/su" : "su";
+        Process p = null;
+        java.io.DataOutputStream os = null;
+        try {
+            p = Runtime.getRuntime().exec(suBin);
+            os = new java.io.DataOutputStream(p.getOutputStream());
+            os.writeBytes(shellCmd + "\nexit\n");
+            os.flush();
+            // Drain stdout/stderr to avoid blocking
+            java.io.InputStream is = p.getInputStream();
+            java.io.InputStream es = p.getErrorStream();
+            byte[] buf = new byte[256];
+            while (is.read(buf) != -1) { /* discard */ }
+            while (es.read(buf) != -1) { /* discard */ }
+            int rc = p.waitFor();
+            return rc == 0;
+        } catch (Exception e) {
+            Log.e(TAG, "Root cmd failed (" + shellCmd + "): " + e.getMessage());
+            return false;
+        } finally {
+            if (os != null) {
+                try { os.close(); } catch (IOException ignored) {}
+            }
+            if (p != null) {
+                p.destroy();
+            }
+        }
+    }
+
     public static boolean writeLcdBacklight(int value) {
         int clamped = Math.max(5, Math.min(255, value));
-        return writeNode(LCD_BACKLIGHT, String.valueOf(clamped));
+        if (writeNode(LCD_BACKLIGHT, String.valueOf(clamped))) {
+            return true;
+        }
+        return runRootCommand("echo " + clamped + " > " + LCD_BACKLIGHT);
     }
 
     public static boolean applySnappyTouch(boolean enabled) {
@@ -366,16 +403,17 @@ public final class SysfsHelper {
         String goLoad = enabled ? "70" : "85";
         String timerRate = enabled ? "20000" : "30000";
         String minSample = enabled ? "40000" : "20000";
-        boolean ok = writeNode(INT_HISPEED_FREQ, hispeed);
-        ok &= writeNode(INT_GO_HISPEED_LOAD, goLoad);
-        ok &= writeNode(INT_TIMER_RATE, timerRate);
-        ok &= writeNode(INT_MIN_SAMPLE_TIME, minSample);
-        return ok;
+        String cmd = "echo " + hispeed + " > " + INT_HISPEED_FREQ
+                + " && echo " + goLoad + " > " + INT_GO_HISPEED_LOAD
+                + " && echo " + timerRate + " > " + INT_TIMER_RATE
+                + " && echo " + minSample + " > " + INT_MIN_SAMPLE_TIME;
+        return runRootCommand(cmd);
     }
 
     /**
      * Applies Android 5.1.1 SurfaceFlinger 1015 Pure-RGB color matrix via root shell.
      * rPct, gPct, bPct are integer percentages in 50..100.
+     * Treats exitCode == 0 (including Result: Parcel(NULL)) as success.
      */
     public static boolean applyDisplayColorMatrix(int rPct, int gPct, int bPct) {
         int r = Math.max(50, Math.min(100, rPct));
@@ -383,25 +421,18 @@ public final class SysfsHelper {
         int b = Math.max(50, Math.min(100, bPct));
         String cmd;
         if (r == 100 && g == 100 && b == 100) {
-            cmd = "service call SurfaceFlinger 1015 i32 0";
+            cmd = "/system/bin/service call SurfaceFlinger 1015 i32 0";
         } else {
             int rBits = Float.floatToRawIntBits(r / 100.0f);
             int gBits = Float.floatToRawIntBits(g / 100.0f);
             int bBits = Float.floatToRawIntBits(b / 100.0f);
-            cmd = "service call SurfaceFlinger 1015 i32 1"
+            cmd = "/system/bin/service call SurfaceFlinger 1015 i32 1"
                     + " i32 " + rBits + " i32 0 i32 0 i32 0"
                     + " i32 0 i32 " + gBits + " i32 0 i32 0"
                     + " i32 0 i32 0 i32 " + bBits + " i32 0"
                     + " i32 0 i32 0 i32 0 i32 1065353216";
         }
-        try {
-            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
-            int rc = p.waitFor();
-            return rc == 0;
-        } catch (Exception e) {
-            Log.e(TAG, "SurfaceFlinger 1015 failed: " + e.getMessage());
-            return false;
-        }
+        return runRootCommand(cmd);
     }
 
     public static ApplyResult applyConfig(ThermalConfig cfg) {
