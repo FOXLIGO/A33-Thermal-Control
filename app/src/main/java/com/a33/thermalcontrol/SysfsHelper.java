@@ -403,6 +403,15 @@ public final class SysfsHelper {
         String goLoad = enabled ? "70" : "85";
         String timerRate = enabled ? "20000" : "30000";
         String minSample = enabled ? "40000" : "20000";
+
+        // Try direct FileOutputStream writes first (0666 nodes, zero su!)
+        boolean ok = writeNode(INT_HISPEED_FREQ, hispeed)
+                & writeNode(INT_GO_HISPEED_LOAD, goLoad)
+                & writeNode(INT_TIMER_RATE, timerRate)
+                & writeNode(INT_MIN_SAMPLE_TIME, minSample);
+        if (ok) {
+            return true;
+        }
         String cmd = "echo " + hispeed + " > " + INT_HISPEED_FREQ
                 + " && echo " + goLoad + " > " + INT_GO_HISPEED_LOAD
                 + " && echo " + timerRate + " > " + INT_TIMER_RATE
@@ -411,16 +420,49 @@ public final class SysfsHelper {
     }
 
     /**
-     * Applies Android 5.1.1 SurfaceFlinger 1015 Pure-RGB color matrix via root shell.
-     * rPct, gPct, bPct are integer percentages in 50..100.
-     * Treats exitCode == 0 (including Result: Parcel(NULL)) as success.
+     * Applies Android 5.1.1 SurfaceFlinger 1015 Pure-RGB color matrix.
+     * Uses /system/xbin/foxy_display directly via ProcessBuilder (zero su!) when installed.
      */
     public static boolean applyDisplayColorMatrix(int rPct, int gPct, int bPct) {
         int r = Math.max(50, Math.min(100, rPct));
         int g = Math.max(50, Math.min(100, gPct));
         int b = Math.max(50, Math.min(100, bPct));
+        boolean isStock = (r == 100 && g == 100 && b == 100);
+
+        File helper = new File("/system/xbin/foxy_display");
+        if (helper.exists() && helper.canExecute()) {
+            Process p = null;
+            try {
+                ProcessBuilder pb;
+                if (isStock) {
+                    pb = new ProcessBuilder("/system/xbin/foxy_display", "reset");
+                } else {
+                    pb = new ProcessBuilder(
+                            "/system/xbin/foxy_display",
+                            String.format(java.util.Locale.US, "%.2f", r / 100.0f),
+                            String.format(java.util.Locale.US, "%.2f", g / 100.0f),
+                            String.format(java.util.Locale.US, "%.2f", b / 100.0f)
+                    );
+                }
+                pb.redirectErrorStream(true);
+                p = pb.start();
+                java.io.InputStream is = p.getInputStream();
+                byte[] buf = new byte[256];
+                while (is.read(buf) != -1) { /* drain */ }
+                return p.waitFor() == 0;
+            } catch (Exception e) {
+                Log.e(TAG, "foxy_display failed: " + e.getMessage());
+                return false;
+            } finally {
+                if (p != null) {
+                    p.destroy();
+                }
+            }
+        }
+
+        // Fallback to root shell only if /system/xbin/foxy_display is absent
         String cmd;
-        if (r == 100 && g == 100 && b == 100) {
+        if (isStock) {
             cmd = "/system/bin/service call SurfaceFlinger 1015 i32 0";
         } else {
             int rBits = Float.floatToRawIntBits(r / 100.0f);
