@@ -34,10 +34,18 @@ public final class SysfsHelper {
     public static final String PROC_MEMINFO = "/proc/meminfo";
     public static final String PROC_SWAPS = "/proc/swaps";
 
+    // AXP223 battery telemetry & charging nodes
+    public static final String BAT_CAPACITY = "/sys/class/power_supply/battery/capacity";
+    public static final String BAT_VOLTAGE_NOW = "/sys/class/power_supply/battery/voltage_now";
+    public static final String BAT_CURRENT_NOW = "/sys/class/power_supply/battery/current_now";
+    public static final String BAT_STATUS = "/sys/class/power_supply/battery/status";
+    public static final String BAT_TEMP = "/sys/class/power_supply/battery/temp";
+    public static final String BAT_CHG_LIMIT = "/sys/class/power_supply/battery/chgintmicrocur";
+
     public static final int RAM_MIN_DYNAMIC_KHZ = 168000;
     public static final int RAM_MAX_KHZ = 456000;
 
-    private static final Pattern FIRST_INT = Pattern.compile("(\\d+)");
+    private static final Pattern FIRST_INT = Pattern.compile("(-?\\d+)");
     private static final Pattern STATUS_PATTERN = Pattern.compile("status\\s*:\\s*(\\d+)");
     private static final Pattern ROOMAGE_MAX_PATTERN = Pattern.compile("roomage\\s*:\\s*\\d+,\\d+,\\d+,\\d+,(\\d+)");
 
@@ -188,18 +196,23 @@ public final class SysfsHelper {
         return parseFirstInt(readFirstLine(DDR_MAX_FREQ), -1);
     }
 
-    public static int readFreeRamMb() {
+    /**
+     * Reads /proc/meminfo into out[0] = availMb (MemFree+Buffers+Cached), out[1] = totalMb.
+     */
+    public static void readMemStatsMb(int[] out) {
+        out[0] = -1;
+        out[1] = -1;
         BufferedReader reader = null;
+        long memTotalKb = -1;
         long memFreeKb = 0;
         long buffersKb = 0;
         long cachedKb = 0;
-        long memAvailableKb = -1;
         try {
             reader = new BufferedReader(new FileReader(PROC_MEMINFO), 512);
             String line;
             while ((line = reader.readLine()) != null) {
-                if (line.startsWith("MemAvailable:")) {
-                    memAvailableKb = parseFirstInt(line, -1);
+                if (line.startsWith("MemTotal:")) {
+                    memTotalKb = parseFirstInt(line, -1);
                 } else if (line.startsWith("MemFree:")) {
                     memFreeKb = parseFirstInt(line, 0);
                 } else if (line.startsWith("Buffers:")) {
@@ -208,10 +221,11 @@ public final class SysfsHelper {
                     cachedKb = parseFirstInt(line, 0);
                 }
             }
-            long availKb = memAvailableKb >= 0 ? memAvailableKb : (memFreeKb + buffersKb + cachedKb);
-            return (int) (availKb / 1024L);
-        } catch (IOException e) {
-            return -1;
+            if (memTotalKb >= 0) {
+                out[0] = (int) ((memFreeKb + buffersKb + cachedKb) / 1024L);
+                out[1] = (int) (memTotalKb / 1024L);
+            }
+        } catch (IOException ignored) {
         } finally {
             if (reader != null) {
                 try {
@@ -221,10 +235,15 @@ public final class SysfsHelper {
         }
     }
 
-    public static int readZramUsedMb() {
+    /**
+     * Reads /proc/swaps zram0 into out[0] = usedMb, out[1] = totalMb.
+     */
+    public static void readZramStatsMb(int[] out) {
+        out[0] = 0;
+        out[1] = 0;
         BufferedReader reader = null;
         long usedKb = 0;
-        boolean found = false;
+        long totalKb = 0;
         try {
             reader = new BufferedReader(new FileReader(PROC_SWAPS), 512);
             String line;
@@ -232,14 +251,16 @@ public final class SysfsHelper {
                 if (line.contains("zram")) {
                     String[] parts = line.trim().split("\\s+");
                     if (parts.length >= 4) {
+                        totalKb += parseFirstInt(parts[2], 0);
                         usedKb += parseFirstInt(parts[3], 0);
-                        found = true;
                     }
                 }
             }
-            return found ? (int) (usedKb / 1024L) : 0;
-        } catch (IOException e) {
-            return -1;
+            out[0] = (int) (usedKb / 1024L);
+            out[1] = (int) (totalKb / 1024L);
+        } catch (IOException ignored) {
+            out[0] = -1;
+            out[1] = -1;
         } finally {
             if (reader != null) {
                 try {
@@ -247,6 +268,46 @@ public final class SysfsHelper {
                 } catch (IOException ignored) {}
             }
         }
+    }
+
+    public static int readBatteryCapacity() {
+        return parseFirstInt(readFirstLine(BAT_CAPACITY), -1);
+    }
+
+    public static int readBatteryVoltageMv() {
+        int raw = parseFirstInt(readFirstLine(BAT_VOLTAGE_NOW), -1);
+        if (raw <= 0) return -1;
+        // Allwinner reports uV (>10000); convert to mV
+        return raw > 10000 ? raw / 1000 : raw;
+    }
+
+    public static int readBatteryCurrentMa() {
+        int raw = parseFirstInt(readFirstLine(BAT_CURRENT_NOW), Integer.MIN_VALUE);
+        if (raw == Integer.MIN_VALUE) return Integer.MIN_VALUE;
+        // uA -> mA if magnitude > 5000
+        return Math.abs(raw) > 5000 ? raw / 1000 : raw;
+    }
+
+    public static String readBatteryStatus() {
+        String s = readFirstLine(BAT_STATUS);
+        return s.isEmpty() ? "—" : s;
+    }
+
+    public static int readBatteryTempC() {
+        int raw = parseFirstInt(readFirstLine(BAT_TEMP), -1);
+        if (raw < 0) return -1;
+        // Tenths of °C (e.g. 320 -> 32°C)
+        return raw > 150 ? raw / 10 : raw;
+    }
+
+    public static int readChgLimitMa() {
+        int raw = parseFirstInt(readFirstLine(BAT_CHG_LIMIT), -1);
+        if (raw < 0) return -1;
+        return raw > 5000 ? raw / 1000 : raw;
+    }
+
+    public static boolean boostCharge900mA() {
+        return writeNode(BAT_CHG_LIMIT, "900000");
     }
 
     public static ApplyResult applyConfig(ThermalConfig cfg) {
@@ -297,9 +358,9 @@ public final class SysfsHelper {
             details.append("RAM write err; ");
         }
 
-        // Thermal trip points
-        int trip0 = cfg.thermalTrip0;
-        int trip1 = Math.min(trip0 + 8, 100);
+        // Thermal trip points (clamped safely to 50..98°C; critical 110°C untouched)
+        int trip0 = Math.max(50, Math.min(98, cfg.thermalTrip0));
+        int trip1 = Math.min(trip0 + (trip0 == 88 ? 8 : 10), 100);
         boolean t0Ok = writeNode(THERMAL_TRIP_0, String.valueOf(trip0));
         boolean t1Ok = writeNode(THERMAL_TRIP_1, String.valueOf(trip1));
         if (!t0Ok || !t1Ok) {

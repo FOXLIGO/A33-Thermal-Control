@@ -200,11 +200,87 @@
                     android:id="@+id/tv_mem_value"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="— free • ZRAM —"
+                    android:text="— / — MB • ZRAM —"
                     android:textColor="@color/text_primary"
-                    android:textSize="13sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
+        </LinearLayout>
+
+        <!-- Live Battery Health & AXP223 Voltage Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:background="@drawable/bg_card"
+            android:padding="10dp"
+            android:layout_marginBottom="10dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:paddingEnd="8dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="BATTERY HEALTH &amp; AXP223 VOLTAGE"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:paddingTop="3dp">
+
+                    <TextView
+                        android:id="@+id/tv_bat_cap"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="--%"
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:paddingEnd="10dp" />
+
+                    <TextView
+                        android:id="@+id/tv_bat_volt"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="-.--V"
+                        android:textColor="@color/accent_cyan"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        android:paddingEnd="10dp" />
+
+                    <TextView
+                        android:id="@+id/tv_bat_details"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="— mA • — • —°C • Limit: — mA"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <Button
+                android:id="@+id/btn_boost_charge"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_chip_active_orange"
+                android:text="Boost Charge (900 mA)"
+                android:textColor="@color/accent_orange"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:textAllCaps="false"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp" />
         </LinearLayout>
 
         <!-- One-Tap Profiles -->
@@ -246,7 +322,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="CPU 816 • GPU 240 • RAM Dyn • 65°C"
+                    android:text="CPU 816 • GPU 240 • RAM Dyn • 70°C"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:paddingTop="3dp" />
@@ -267,7 +343,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Balanced"
+                    android:text="Balanced (Daily)"
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -275,7 +351,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="CPU 1200 • GPU 384 • RAM Dyn • 75°C"
+                    android:text="CPU 1200 • GPU 384 • RAM Dyn • 80°C"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:paddingTop="3dp" />

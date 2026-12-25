@@ -23,8 +23,8 @@ public final class ThermalConfig {
     public static final int[] CPU_OPTIONS_KHZ = {648000, 816000, 1008000, 1200000, 1344000};
     public static final int[] GPU_OPTIONS_MHZ = {144, 240, 384, 408};
 
-    public static final int THERMAL_MIN = 55;
-    public static final int THERMAL_MAX = 95;
+    public static final int THERMAL_MIN = 50;
+    public static final int THERMAL_MAX = 98;
 
     public int cpuMaxKhz;
     public int gpuMhz;
@@ -52,7 +52,7 @@ public final class ThermalConfig {
         c.gpuMhz = 240;
         c.gpuTempCtrl = keepGpuTempCtrl;
         c.ramLocked = false;
-        c.thermalTrip0 = 65;
+        c.thermalTrip0 = 70;
         c.governor = "interactive";
         c.applyOnBoot = keepBoot;
         c.activeProfile = PROFILE_COOL;
@@ -65,7 +65,7 @@ public final class ThermalConfig {
         c.gpuMhz = 384;
         c.gpuTempCtrl = keepGpuTempCtrl;
         c.ramLocked = false;
-        c.thermalTrip0 = 75;
+        c.thermalTrip0 = 80;
         c.governor = "interactive";
         c.applyOnBoot = keepBoot;
         c.activeProfile = PROFILE_BALANCED;
@@ -119,10 +119,10 @@ public final class ThermalConfig {
     }
 
     public static String detectProfile(ThermalConfig c) {
-        if (c.cpuMaxKhz == 816000 && c.gpuMhz == 240 && !c.ramLocked && c.thermalTrip0 == 65) {
+        if (c.cpuMaxKhz == 816000 && c.gpuMhz == 240 && !c.ramLocked && c.thermalTrip0 == 70) {
             return PROFILE_COOL;
         }
-        if (c.cpuMaxKhz == 1200000 && c.gpuMhz == 384 && !c.ramLocked && c.thermalTrip0 == 75) {
+        if (c.cpuMaxKhz == 1200000 && c.gpuMhz == 384 && !c.ramLocked && c.thermalTrip0 == 80) {
             return PROFILE_BALANCED;
         }
         if (c.cpuMaxKhz == 1344000 && c.gpuMhz == 408 && c.ramLocked && c.thermalTrip0 == 88) {

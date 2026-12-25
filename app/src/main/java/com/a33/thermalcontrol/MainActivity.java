@@ -13,9 +13,12 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 public class MainActivity extends Activity {
-    private static final long TELEMETRY_INTERVAL_MS = 1500L;
+    private static final long TELEMETRY_INTERVAL_MS = 2000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final StringBuilder sb = new StringBuilder(96);
+    private final int[] memStats = new int[2];
+    private final int[] zramStats = new int[2];
     private ThermalConfig config;
     private boolean updatingUi = false;
 
@@ -26,6 +29,12 @@ public class MainActivity extends Activity {
     private TextView tvGpuValue;
     private TextView tvRamValue;
     private TextView tvMemValue;
+
+    // Battery views
+    private TextView tvBatCap;
+    private TextView tvBatVolt;
+    private TextView tvBatDetails;
+    private Button btnBoostCharge;
 
     // Profile cards
     private View cardCool;
@@ -85,8 +94,14 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        super.onPause();
         handler.removeCallbacks(telemetryTick);
+        super.onPause();
+    }
+
+    @Override
+    protected void onStop() {
+        handler.removeCallbacks(telemetryTick);
+        super.onStop();
     }
 
     private void bindViews() {
@@ -96,6 +111,11 @@ public class MainActivity extends Activity {
         tvGpuValue = (TextView) findViewById(R.id.tv_gpu_value);
         tvRamValue = (TextView) findViewById(R.id.tv_ram_value);
         tvMemValue = (TextView) findViewById(R.id.tv_mem_value);
+
+        tvBatCap = (TextView) findViewById(R.id.tv_bat_cap);
+        tvBatVolt = (TextView) findViewById(R.id.tv_bat_volt);
+        tvBatDetails = (TextView) findViewById(R.id.tv_bat_details);
+        btnBoostCharge = (Button) findViewById(R.id.btn_boost_charge);
 
         cardCool = findViewById(R.id.card_profile_cool);
         cardBalanced = findViewById(R.id.card_profile_balanced);
@@ -132,6 +152,22 @@ public class MainActivity extends Activity {
     }
 
     private void wireListeners() {
+        btnBoostCharge.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean ok = SysfsHelper.boostCharge900mA();
+                updateTelemetry();
+                int liveMa = SysfsHelper.readChgLimitMa();
+                tvStatusBanner.setText(ok
+                        ? "Boost Charge set: chgintmicrocur = 900000 (live: " + liveMa + " mA)"
+                        : "Failed to write chgintmicrocur");
+                tvStatusBanner.setTextColor(ok ? 0xFF10B981 : 0xFFEF4444);
+                Toast.makeText(MainActivity.this,
+                        ok ? "Charge limit: " + liveMa + " mA" : "Boost Charge failed",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+
         cardCool.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -317,8 +353,9 @@ public class MainActivity extends Activity {
         int cpuMax = SysfsHelper.readCpuMaxKhz();
         int gpuMhz = SysfsHelper.readGpuMhz();
         int ramCur = SysfsHelper.readDdrCurKhz();
-        int freeRamMb = SysfsHelper.readFreeRamMb();
-        int zramUsedMb = SysfsHelper.readZramUsedMb();
+
+        SysfsHelper.readMemStatsMb(memStats);
+        SysfsHelper.readZramStatsMb(zramStats);
 
         if (tempC >= 0) {
             tvTempValue.setText(tempC + "°C");
@@ -341,15 +378,66 @@ public class MainActivity extends Activity {
             tvTempBadge.setTextColor(0xFF94A3B8);
         }
 
-        String cpuCurStr = cpuCur > 0 ? String.valueOf(cpuCur / 1000) : "—";
-        String cpuMaxStr = cpuMax > 0 ? String.valueOf(cpuMax / 1000) : "—";
-        tvCpuValue.setText(cpuCurStr + " / " + cpuMaxStr + " MHz");
+        sb.setLength(0);
+        sb.append(cpuCur > 0 ? cpuCur / 1000 : "—")
+          .append(" / ")
+          .append(cpuMax > 0 ? cpuMax / 1000 : "—")
+          .append(" MHz");
+        tvCpuValue.setText(sb.toString());
 
         tvGpuValue.setText(gpuMhz > 0 ? gpuMhz + " MHz" : "— MHz");
         tvRamValue.setText(ramCur > 0 ? (ramCur / 1000) + " MHz" : "— MHz");
 
-        String freeStr = freeRamMb >= 0 ? freeRamMb + " MB" : "—";
-        String zramStr = zramUsedMb >= 0 ? zramUsedMb + " MB" : "—";
-        tvMemValue.setText(freeStr + " free • ZRAM " + zramStr);
+        sb.setLength(0);
+        sb.append(memStats[0] >= 0 ? memStats[0] : "—")
+          .append('/')
+          .append(memStats[1] >= 0 ? memStats[1] : "—")
+          .append(" MB • ZRAM ")
+          .append(zramStats[0] >= 0 ? zramStats[0] : "—")
+          .append('/')
+          .append(zramStats[1] >= 0 ? zramStats[1] : "—")
+          .append(" MB");
+        tvMemValue.setText(sb.toString());
+
+        // Battery Health & AXP223 Voltage
+        int batCap = SysfsHelper.readBatteryCapacity();
+        int batMv = SysfsHelper.readBatteryVoltageMv();
+        int batMa = SysfsHelper.readBatteryCurrentMa();
+        String batStatus = SysfsHelper.readBatteryStatus();
+        int batTemp = SysfsHelper.readBatteryTempC();
+        int chgLimitMa = SysfsHelper.readChgLimitMa();
+
+        tvBatCap.setText(batCap >= 0 ? batCap + "%" : "--%");
+        if (batMv > 0) {
+            int whole = batMv / 1000;
+            int frac = (batMv % 1000) / 10;
+            sb.setLength(0);
+            sb.append(whole).append('.');
+            if (frac < 10) sb.append('0');
+            sb.append(frac).append('V');
+            tvBatVolt.setText(sb.toString());
+            if (batMv < 3400) {
+                tvBatVolt.setTextColor(0xFFEF4444); // Critical red sag near 3.30V cutoff
+            } else if (batMv < 3500) {
+                tvBatVolt.setTextColor(0xFFF59E0B); // Amber voltage sag warning
+            } else {
+                tvBatVolt.setTextColor(0xFF22D3EE); // Healthy cyan
+            }
+        } else {
+            tvBatVolt.setText("-.--V");
+            tvBatVolt.setTextColor(0xFF94A3B8);
+        }
+
+        sb.setLength(0);
+        if (batMa != Integer.MIN_VALUE) {
+            if (batMa > 0) sb.append('+');
+            sb.append(batMa).append(" mA");
+        } else {
+            sb.append("— mA");
+        }
+        sb.append(" • ").append(batStatus)
+          .append(" • ").append(batTemp >= 0 ? batTemp + "°C" : "—°C")
+          .append(" • Limit: ").append(chgLimitMa >= 0 ? chgLimitMa + " mA" : "—");
+        tvBatDetails.setText(sb.toString());
     }
 }

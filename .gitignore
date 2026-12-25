@@ -17,6 +17,7 @@ release/*.idsig
 
 # Local reports / OS / IDE
 thermal_control_app_report.txt
+thermal_v110_report.txt
 .gradle/
 .idea/
 *.iml
