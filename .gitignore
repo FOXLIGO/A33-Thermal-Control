@@ -19,6 +19,7 @@ release/*.idsig
 thermal_control_app_report.txt
 thermal_v110_report.txt
 thermal_v120_report.txt
+v130_build_report.txt
 .gradle/
 .idea/
 *.iml

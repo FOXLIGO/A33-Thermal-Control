@@ -67,6 +67,21 @@ public class MainActivity extends Activity {
     private Button btnApply;
     private TextView tvStatusBanner;
 
+    // Display Eye-Care & Snappy Touch views (v1.3.0)
+    private Switch switchSnappyTouch;
+    private Button btnDispStock;
+    private Button btnDispSoft;
+    private Button btnDispEyeCare;
+    private Button btnDispNight;
+    private TextView tvRgbR;
+    private TextView tvRgbG;
+    private TextView tvRgbB;
+    private SeekBar seekRgbR;
+    private SeekBar seekRgbG;
+    private SeekBar seekRgbB;
+    private TextView tvLcdBl;
+    private SeekBar seekLcdBl;
+
     private final Runnable telemetryTick = new Runnable() {
         @Override
         public void run() {
@@ -157,6 +172,25 @@ public class MainActivity extends Activity {
 
         btnApply = (Button) findViewById(R.id.btn_apply);
         tvStatusBanner = (TextView) findViewById(R.id.tv_status_banner);
+
+        switchSnappyTouch = (Switch) findViewById(R.id.switch_snappy_touch);
+        btnDispStock = (Button) findViewById(R.id.btn_disp_stock);
+        btnDispSoft = (Button) findViewById(R.id.btn_disp_soft);
+        btnDispEyeCare = (Button) findViewById(R.id.btn_disp_eyecare);
+        btnDispNight = (Button) findViewById(R.id.btn_disp_night);
+        tvRgbR = (TextView) findViewById(R.id.tv_rgb_r);
+        tvRgbG = (TextView) findViewById(R.id.tv_rgb_g);
+        tvRgbB = (TextView) findViewById(R.id.tv_rgb_b);
+        seekRgbR = (SeekBar) findViewById(R.id.seek_rgb_r);
+        seekRgbG = (SeekBar) findViewById(R.id.seek_rgb_g);
+        seekRgbB = (SeekBar) findViewById(R.id.seek_rgb_b);
+        tvLcdBl = (TextView) findViewById(R.id.tv_lcdbl_val);
+        seekLcdBl = (SeekBar) findViewById(R.id.seek_lcdbl);
+
+        seekRgbR.setMax(50);
+        seekRgbG.setMax(50);
+        seekRgbB.setMax(50);
+        seekLcdBl.setMax(250); // 5..255
 
         seekThermal.setMax(ThermalConfig.THERMAL_MAX - ThermalConfig.THERMAL_MIN);
     }
@@ -341,6 +375,118 @@ public class MainActivity extends Activity {
                 applyAndReport("Custom");
             }
         });
+
+        switchSnappyTouch.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                if (updatingUi) return;
+                config.snappyTouch = isChecked;
+                config.save(MainActivity.this);
+                boolean ok = SysfsHelper.applySnappyTouch(isChecked);
+                tvStatusBanner.setText(isChecked
+                        ? (ok ? "Snappy Touch Boost ENABLED (hispeed 1008 MHz)" : "Snappy Touch saved (interactive node unavailable)")
+                        : "Snappy Touch restored to balanced defaults");
+                tvStatusBanner.setTextColor(ok ? 0xFF22D3EE : 0xFFF59E0B);
+            }
+        });
+
+        btnDispStock.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { applyDisplayPreset(100, 100, 100, "Stock"); }
+        });
+        btnDispSoft.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { applyDisplayPreset(100, 95, 86, "Soft"); }
+        });
+        btnDispEyeCare.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { applyDisplayPreset(100, 92, 78, "Eye-Care"); }
+        });
+        btnDispNight.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { applyDisplayPreset(100, 84, 62, "Night"); }
+        });
+
+        SeekBar.OnSeekBarChangeListener rgbListener = new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser || updatingUi) return;
+                config.displayR = 50 + seekRgbR.getProgress();
+                config.displayG = 50 + seekRgbG.getProgress();
+                config.displayB = 50 + seekRgbB.getProgress();
+                config.eyeCareEnabled = (config.displayR < 100 || config.displayG < 100 || config.displayB < 100);
+                updateRgbUi();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                if (updatingUi) return;
+                config.save(MainActivity.this);
+                applyColorMatrixAsync(config.displayR, config.displayG, config.displayB, "Custom RGB");
+            }
+        };
+        seekRgbR.setOnSeekBarChangeListener(rgbListener);
+        seekRgbG.setOnSeekBarChangeListener(rgbListener);
+        seekRgbB.setOnSeekBarChangeListener(rgbListener);
+
+        seekLcdBl.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int val = 5 + progress;
+                tvLcdBl.setText("Backlight: " + val);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                if (updatingUi) return;
+                int val = 5 + seekBar.getProgress();
+                SysfsHelper.writeLcdBacklight(val);
+            }
+        });
+    }
+
+    private void applyDisplayPreset(int r, int g, int b, String label) {
+        config.displayR = r;
+        config.displayG = g;
+        config.displayB = b;
+        config.eyeCareEnabled = (r < 100 || g < 100 || b < 100);
+        config.save(this);
+        updatingUi = true;
+        seekRgbR.setProgress(r - 50);
+        seekRgbG.setProgress(g - 50);
+        seekRgbB.setProgress(b - 50);
+        updateRgbUi();
+        updatingUi = false;
+        applyColorMatrixAsync(r, g, b, label);
+    }
+
+    private void applyColorMatrixAsync(final int r, final int g, final int b, final String label) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean ok = SysfsHelper.applyDisplayColorMatrix(r, g, b);
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        tvStatusBanner.setText(ok
+                                ? "[Display: " + label + "] R " + r + "% • G " + g + "% • B " + b + "%"
+                                : "[Display: " + label + "] Root call failed (check su)");
+                        tvStatusBanner.setTextColor(ok ? 0xFF22D3EE : 0xFFF59E0B);
+                    }
+                });
+            }
+        }, "sf-color").start();
+    }
+
+    private void updateRgbUi() {
+        tvRgbR.setText("R: " + config.displayR + "%");
+        tvRgbG.setText("G: " + config.displayG + "%");
+        tvRgbB.setText("B: " + config.displayB + "%");
+        styleDispChip(btnDispStock, config.displayR == 100 && config.displayG == 100 && config.displayB == 100);
+        styleDispChip(btnDispSoft, config.displayR == 100 && config.displayG == 95 && config.displayB == 86);
+        styleDispChip(btnDispEyeCare, config.displayR == 100 && config.displayG == 92 && config.displayB == 78);
+        styleDispChip(btnDispNight, config.displayR == 100 && config.displayG == 84 && config.displayB == 62);
+    }
+
+    private void styleDispChip(Button btn, boolean active) {
+        btn.setBackgroundResource(active ? R.drawable.bg_chip_active_orange : R.drawable.bg_chip_idle);
+        btn.setTextColor(active ? 0xFFF97316 : 0xFFCBD5E1);
     }
 
     private void syncControlsFromConfig() {
@@ -371,6 +517,20 @@ public class MainActivity extends Activity {
         tvThermalLabel.setText("Trip0: " + clamped + "°C  •  Trip1: " + t1 + "°C");
 
         switchBoot.setChecked(config.applyOnBoot);
+
+        switchSnappyTouch.setChecked(config.snappyTouch);
+        seekRgbR.setProgress(config.displayR - 50);
+        seekRgbG.setProgress(config.displayG - 50);
+        seekRgbB.setProgress(config.displayB - 50);
+        updateRgbUi();
+
+        int bl = SysfsHelper.readLcdBacklight();
+        if (bl >= 5 && bl <= 255) {
+            seekLcdBl.setProgress(bl - 5);
+            tvLcdBl.setText("Backlight: " + bl);
+        } else {
+            tvLcdBl.setText("Backlight: --");
+        }
         updatingUi = false;
     }
 

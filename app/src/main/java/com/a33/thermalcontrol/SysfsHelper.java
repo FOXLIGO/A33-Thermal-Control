@@ -44,6 +44,14 @@ public final class SysfsHelper {
     public static final String BAT_TEMP = "/sys/class/power_supply/battery/temp";
     public static final String BAT_CHG_LIMIT = "/sys/class/power_supply/battery/chgintmicrocur";
 
+    // Display backlight & interactive governor nodes (v1.3.0)
+    public static final String LCD_BACKLIGHT = "/sys/class/disp/disp/attr/lcdbl";
+    public static final String INTERACTIVE_DIR = "/sys/devices/system/cpu/cpufreq/interactive";
+    public static final String INT_HISPEED_FREQ = INTERACTIVE_DIR + "/hispeed_freq";
+    public static final String INT_GO_HISPEED_LOAD = INTERACTIVE_DIR + "/go_hispeed_load";
+    public static final String INT_TIMER_RATE = INTERACTIVE_DIR + "/timer_rate";
+    public static final String INT_MIN_SAMPLE_TIME = INTERACTIVE_DIR + "/min_sample_time";
+
     public static final int RAM_MIN_DYNAMIC_KHZ = 168000;
     public static final int RAM_MAX_KHZ = 456000;
 
@@ -338,6 +346,62 @@ public final class SysfsHelper {
 
     public static boolean boostCharge900mA() {
         return writeNode(BAT_CHG_LIMIT, "900000");
+    }
+
+    public static int readLcdBacklight() {
+        return parseFirstInt(readFirstLine(LCD_BACKLIGHT), -1);
+    }
+
+    public static boolean writeLcdBacklight(int value) {
+        int clamped = Math.max(5, Math.min(255, value));
+        return writeNode(LCD_BACKLIGHT, String.valueOf(clamped));
+    }
+
+    public static boolean applySnappyTouch(boolean enabled) {
+        File dir = new File(INTERACTIVE_DIR);
+        if (!dir.exists() || !dir.isDirectory()) {
+            return false;
+        }
+        String hispeed = enabled ? "1008000" : "816000";
+        String goLoad = enabled ? "70" : "85";
+        String timerRate = enabled ? "20000" : "30000";
+        String minSample = enabled ? "40000" : "20000";
+        boolean ok = writeNode(INT_HISPEED_FREQ, hispeed);
+        ok &= writeNode(INT_GO_HISPEED_LOAD, goLoad);
+        ok &= writeNode(INT_TIMER_RATE, timerRate);
+        ok &= writeNode(INT_MIN_SAMPLE_TIME, minSample);
+        return ok;
+    }
+
+    /**
+     * Applies Android 5.1.1 SurfaceFlinger 1015 Pure-RGB color matrix via root shell.
+     * rPct, gPct, bPct are integer percentages in 50..100.
+     */
+    public static boolean applyDisplayColorMatrix(int rPct, int gPct, int bPct) {
+        int r = Math.max(50, Math.min(100, rPct));
+        int g = Math.max(50, Math.min(100, gPct));
+        int b = Math.max(50, Math.min(100, bPct));
+        String cmd;
+        if (r == 100 && g == 100 && b == 100) {
+            cmd = "service call SurfaceFlinger 1015 i32 0";
+        } else {
+            int rBits = Float.floatToRawIntBits(r / 100.0f);
+            int gBits = Float.floatToRawIntBits(g / 100.0f);
+            int bBits = Float.floatToRawIntBits(b / 100.0f);
+            cmd = "service call SurfaceFlinger 1015 i32 1"
+                    + " i32 " + rBits + " i32 0 i32 0 i32 0"
+                    + " i32 0 i32 " + gBits + " i32 0 i32 0"
+                    + " i32 0 i32 0 i32 " + bBits + " i32 0"
+                    + " i32 0 i32 0 i32 0 i32 1065353216";
+        }
+        try {
+            Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+            int rc = p.waitFor();
+            return rc == 0;
+        } catch (Exception e) {
+            Log.e(TAG, "SurfaceFlinger 1015 failed: " + e.getMessage());
+            return false;
+        }
     }
 
     public static ApplyResult applyConfig(ThermalConfig cfg) {

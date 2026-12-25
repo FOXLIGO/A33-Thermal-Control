@@ -35,6 +35,10 @@ public class BootReceiver extends BroadcastReceiver {
                     if (cfg.boostCharge900) {
                         SysfsHelper.boostCharge900mA();
                     }
+                    SysfsHelper.applySnappyTouch(cfg.snappyTouch);
+                    if (cfg.eyeCareEnabled) {
+                        SysfsHelper.applyDisplayColorMatrix(cfg.displayR, cfg.displayG, cfg.displayB);
+                    }
                     Log.i(TAG, "Boot apply complete: " + res.message);
                 } catch (InterruptedException ignored) {
                 } finally {

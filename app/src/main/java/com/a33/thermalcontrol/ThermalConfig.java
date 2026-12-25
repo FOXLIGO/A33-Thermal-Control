@@ -17,6 +17,11 @@ public final class ThermalConfig {
     private static final String KEY_BOOST_900 = "boost_900ma";
     private static final String KEY_APPLY_ON_BOOT = "apply_on_boot";
     private static final String KEY_ACTIVE_PROFILE = "active_profile";
+    private static final String KEY_DISPLAY_R = "display_r_pct";
+    private static final String KEY_DISPLAY_G = "display_g_pct";
+    private static final String KEY_DISPLAY_B = "display_b_pct";
+    private static final String KEY_EYECARE_ENABLED = "display_eyecare_enabled";
+    private static final String KEY_SNAPPY_TOUCH = "snappy_touch_boost";
 
     public static final String PROFILE_COOL = "cool";
     public static final String PROFILE_BALANCED = "balanced";
@@ -44,6 +49,11 @@ public final class ThermalConfig {
     public boolean boostCharge900;
     public boolean applyOnBoot;
     public String activeProfile;
+    public int displayR;
+    public int displayG;
+    public int displayB;
+    public boolean eyeCareEnabled;
+    public boolean snappyTouch;
 
     public ThermalConfig() {
         this.cpuMinKhz = 480000;
@@ -57,6 +67,11 @@ public final class ThermalConfig {
         this.boostCharge900 = false;
         this.applyOnBoot = false;
         this.activeProfile = PROFILE_BALANCED;
+        this.displayR = 100;
+        this.displayG = 100;
+        this.displayB = 100;
+        this.eyeCareEnabled = false;
+        this.snappyTouch = false;
     }
 
     public void clamp() {
@@ -65,6 +80,13 @@ public final class ThermalConfig {
         if (ramMinKhz > ramMaxKhz) ramMinKhz = ramMaxKhz;
         if (thermalTrip0 < THERMAL_MIN) thermalTrip0 = THERMAL_MIN;
         if (thermalTrip0 > THERMAL_MAX) thermalTrip0 = THERMAL_MAX;
+        if (displayR < 50) displayR = 50;
+        if (displayR > 100) displayR = 100;
+        if (displayG < 50) displayG = 50;
+        if (displayG > 100) displayG = 100;
+        if (displayB < 50) displayB = 50;
+        if (displayB > 100) displayB = 100;
+        eyeCareEnabled = (displayR < 100 || displayG < 100 || displayB < 100);
     }
 
     public static ThermalConfig profileCool(boolean keepBoot, boolean keepGpuTempCtrl, boolean keepBoost) {
@@ -129,6 +151,11 @@ public final class ThermalConfig {
         c.boostCharge900 = sp.getBoolean(KEY_BOOST_900, false);
         c.applyOnBoot = sp.getBoolean(KEY_APPLY_ON_BOOT, false);
         c.activeProfile = sp.getString(KEY_ACTIVE_PROFILE, PROFILE_CUSTOM);
+        c.displayR = sp.getInt(KEY_DISPLAY_R, 100);
+        c.displayG = sp.getInt(KEY_DISPLAY_G, 100);
+        c.displayB = sp.getInt(KEY_DISPLAY_B, 100);
+        c.eyeCareEnabled = sp.getBoolean(KEY_EYECARE_ENABLED, false);
+        c.snappyTouch = sp.getBoolean(KEY_SNAPPY_TOUCH, false);
         c.clamp();
         return c;
     }
@@ -153,6 +180,11 @@ public final class ThermalConfig {
         c.governor = saved.governor;
         c.boostCharge900 = saved.boostCharge900;
         c.applyOnBoot = saved.applyOnBoot;
+        c.displayR = saved.displayR;
+        c.displayG = saved.displayG;
+        c.displayB = saved.displayB;
+        c.eyeCareEnabled = saved.eyeCareEnabled;
+        c.snappyTouch = saved.snappyTouch;
         c.clamp();
         c.activeProfile = detectProfile(c);
         return c;
@@ -185,6 +217,11 @@ public final class ThermalConfig {
         ed.putBoolean(KEY_BOOST_900, boostCharge900);
         ed.putBoolean(KEY_APPLY_ON_BOOT, applyOnBoot);
         ed.putString(KEY_ACTIVE_PROFILE, activeProfile == null ? PROFILE_CUSTOM : activeProfile);
+        ed.putInt(KEY_DISPLAY_R, displayR);
+        ed.putInt(KEY_DISPLAY_G, displayG);
+        ed.putInt(KEY_DISPLAY_B, displayB);
+        ed.putBoolean(KEY_EYECARE_ENABLED, eyeCareEnabled);
+        ed.putBoolean(KEY_SNAPPY_TOUCH, snappyTouch);
         ed.apply();
     }
 }
