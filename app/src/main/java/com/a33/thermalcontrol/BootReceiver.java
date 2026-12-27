@@ -7,7 +7,7 @@ import android.util.Log;
 
 public class BootReceiver extends BroadcastReceiver {
     private static final String TAG = "ThermalControlBoot";
-    private static final long BOOT_DELAY_MS = 5000L;
+    private static final long BOOT_DELAY_MS = 30000L;
 
     @Override
     public void onReceive(final Context context, Intent intent) {
@@ -19,8 +19,9 @@ public class BootReceiver extends BroadcastReceiver {
         }
 
         final ThermalConfig cfg = ThermalConfig.load(context);
-        if (!cfg.applyOnBoot) {
-            Log.i(TAG, "Apply on boot disabled; skipping.");
+        if (!cfg.applyOnBoot || !cfg.userSavedProfile) {
+            Log.i(TAG, "Apply on boot skipped (applyOnBoot=" + cfg.applyOnBoot
+                    + ", userSaved=" + cfg.userSavedProfile + "); preserving FoxyKernel V16 defaults.");
             return;
         }
 
@@ -29,13 +30,15 @@ public class BootReceiver extends BroadcastReceiver {
             @Override
             public void run() {
                 try {
-                    // Wait 5s so /sbin/a33_roomage.sh finishes and sysfs 0666 permissions are ready
+                    // Wait 30s so Android's 18s GPU reset and /sbin/a33_roomage.sh finish cleanly
                     Thread.sleep(BOOT_DELAY_MS);
                     SysfsHelper.ApplyResult res = SysfsHelper.applyConfig(cfg);
                     if (cfg.boostCharge900) {
                         SysfsHelper.boostCharge900mA();
                     }
-                    SysfsHelper.applySnappyTouch(cfg.snappyTouch);
+                    if (cfg.snappyTouch) {
+                        SysfsHelper.applySnappyTouch(true);
+                    }
                     if (cfg.eyeCareEnabled) {
                         SysfsHelper.applyDisplayColorMatrix(cfg.displayR, cfg.displayG, cfg.displayB);
                     }

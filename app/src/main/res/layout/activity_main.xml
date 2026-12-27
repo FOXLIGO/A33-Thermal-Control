@@ -283,7 +283,7 @@
                 android:paddingRight="12dp" />
         </LinearLayout>
 
-        <!-- One-Tap Profiles -->
+        <!-- One-Tap Profiles (2x2 Grid for FoxyKernel V16 BEAST) -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -293,11 +293,12 @@
             android:textStyle="bold"
             android:paddingBottom="6dp" />
 
+        <!-- Row 1: Reading / Cool | Balanced -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal"
-            android:layout_marginBottom="12dp">
+            android:layout_marginBottom="8dp">
 
             <LinearLayout
                 android:id="@+id/card_profile_cool"
@@ -322,7 +323,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="CPU 816 • GPU 240 • RAM Dyn • 70°C"
+                    android:text="CPU 1008 • GPU 252 (1100mV) • RAM 456 • 75/85°C"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:paddingTop="3dp" />
@@ -336,14 +337,13 @@
                 android:orientation="vertical"
                 android:background="@drawable/bg_card"
                 android:padding="12dp"
-                android:layout_marginEnd="8dp"
                 android:clickable="true"
                 android:focusable="true">
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Balanced (Daily)"
+                    android:text="Balanced"
                     android:textColor="@color/text_primary"
                     android:textSize="14sp"
                     android:textStyle="bold" />
@@ -351,11 +351,19 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="CPU 1200 • GPU 384 • RAM Dyn • 80°C"
+                    android:text="CPU 1200 • GPU 384 (1100mV) • RAM 504 • 82/90°C"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:paddingTop="3dp" />
             </LinearLayout>
+        </LinearLayout>
+
+        <!-- Row 2: Max Gaming | Extreme 1.5G -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="12dp">
 
             <LinearLayout
                 android:id="@+id/card_profile_gaming"
@@ -365,6 +373,7 @@
                 android:orientation="vertical"
                 android:background="@drawable/bg_card"
                 android:padding="12dp"
+                android:layout_marginEnd="8dp"
                 android:clickable="true"
                 android:focusable="true">
 
@@ -379,7 +388,35 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="CPU 1344 • GPU 408 • RAM 456 • 88°C"
+                    android:text="CPU 1440 • GPU 504 (1260mV) • RAM 552 • 88/94°C"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp"
+                    android:paddingTop="3dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/card_profile_extreme"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical"
+                android:background="@drawable/bg_card"
+                android:padding="12dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Extreme 1.5G"
+                    android:textColor="#FFEF4444"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="CPU 1536 • GPU 456 (1200mV) • RAM 552 • 88/94°C"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:paddingTop="3dp" />
@@ -523,25 +560,13 @@
                     android:textStyle="bold" />
 
                 <Button
-                    android:id="@+id/btn_gpu_240"
+                    android:id="@+id/btn_gpu_252"
                     android:layout_width="0dp"
                     android:layout_height="38dp"
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_chip_idle"
-                    android:text="240"
-                    android:textColor="#FFCBD5E1"
-                    android:textSize="12sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/btn_gpu_312"
-                    android:layout_width="0dp"
-                    android:layout_height="38dp"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="6dp"
-                    android:background="@drawable/bg_chip_idle"
-                    android:text="312"
+                    android:text="252"
                     android:textColor="#FFCBD5E1"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -563,8 +588,32 @@
                     android:layout_width="0dp"
                     android:layout_height="38dp"
                     android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
                     android:background="@drawable/bg_chip_idle"
                     android:text="408"
+                    android:textColor="#FFCBD5E1"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btn_gpu_456"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/bg_chip_idle"
+                    android:text="456"
+                    android:textColor="#FFCBD5E1"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btn_gpu_504"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_chip_idle"
+                    android:text="504"
                     android:textColor="#FFCBD5E1"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -591,7 +640,7 @@
                     android:id="@+id/tv_ram_range_label"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="168 – 456 MHz"
+                    android:text="456 – 552 MHz"
                     android:textColor="@color/accent_orange"
                     android:textSize="12sp"
                     android:textStyle="bold" />

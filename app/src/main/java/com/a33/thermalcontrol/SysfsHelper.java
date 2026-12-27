@@ -27,6 +27,7 @@ public final class SysfsHelper {
     public static final String SUNXI_ROOMAGE = "/sys/devices/platform/sunxi-budget-cooling/roomage";
 
     public static final String GPU_MANUAL = "/sys/devices/platform/mali-utgard.0/dvfs/manual";
+    public static final String GPU_VOLTAGE = "/sys/devices/platform/mali-utgard.0/dvfs/voltage";
     public static final String GPU_TEMPCTRL = "/sys/devices/platform/mali-utgard.0/dvfs/tempctrl";
 
     public static final String DDR_CUR_FREQ = "/sys/devices/platform/sunxi-ddrfreq/devfreq/sunxi-ddrfreq/cur_freq";
@@ -209,8 +210,49 @@ public final class SysfsHelper {
     }
 
     public static int readGpuMhz() {
-        // On Allwinner Mali Utgard, reads e.g. "408 MHz"
+        // On Allwinner Mali Utgard, reads e.g. "504 MHz"
         return parseFirstInt(readFirstLine(GPU_MANUAL), -1);
+    }
+
+    public static int readGpuVoltageMv() {
+        // Reads e.g. "1260 mV"
+        return parseFirstInt(readFirstLine(GPU_VOLTAGE), -1);
+    }
+
+    /**
+     * Safe GPU voltage + frequency sequencing for FoxyKernel V16 BEAST:
+     *   504 -> 1260 mV, 456 -> 1200 mV, <=408 -> 1100 mV
+     * Stepping UP: write voltage FIRST, then manual.
+     * Stepping DOWN: write manual FIRST, then voltage.
+     */
+    public static boolean writeGpuFreqSafe(int targetMhz) {
+        int curMhz = readGpuMhz();
+        int targetMv = ThermalConfig.gpuVoltageForMhz(targetMhz);
+        int curMv = readGpuVoltageMv();
+        boolean steppingUp = (curMhz <= 0 || targetMhz > curMhz || (curMv > 0 && targetMv > curMv));
+        boolean hasVoltNode = new File(GPU_VOLTAGE).exists();
+
+        if (!hasVoltNode) {
+            return writeNode(GPU_MANUAL, String.valueOf(targetMhz));
+        }
+        if (steppingUp) {
+            boolean vOk = writeNode(GPU_VOLTAGE, String.valueOf(targetMv));
+            boolean fOk = writeNode(GPU_MANUAL, String.valueOf(targetMhz));
+            return vOk && fOk;
+        } else {
+            boolean fOk = writeNode(GPU_MANUAL, String.valueOf(targetMhz));
+            boolean vOk = writeNode(GPU_VOLTAGE, String.valueOf(targetMv));
+            return fOk && vOk;
+        }
+    }
+
+    public static boolean writeCpuGovernor(String gov) {
+        if (gov == null || gov.isEmpty()) return false;
+        File govFile = new File(CPU_GOVERNOR);
+        if (govFile.exists() && govFile.canWrite() && writeNode(CPU_GOVERNOR, gov)) {
+            return true;
+        }
+        return runRootCommand("echo " + gov + " > " + CPU_GOVERNOR);
     }
 
     public static boolean readGpuTempCtrl() {
@@ -395,8 +437,13 @@ public final class SysfsHelper {
     }
 
     public static boolean applySnappyTouch(boolean enabled) {
-        File dir = new File(INTERACTIVE_DIR);
-        if (!dir.exists() || !dir.isDirectory()) {
+        String curGov = readCpuGovernor();
+        if (enabled && "performance".equals(curGov)) {
+            // Switch to interactive first so interactive/* nodes appear
+            writeCpuGovernor("interactive");
+        }
+        File hiFile = new File(INT_HISPEED_FREQ);
+        if (!hiFile.exists()) {
             return false;
         }
         String hispeed = enabled ? "1008000" : "816000";
@@ -495,16 +542,13 @@ public final class SysfsHelper {
             details.append("CPU write err; ");
         }
 
-        // Governor write is best-effort because scaling_governor may be 0660 system:system
+        // Governor write (supports direct 0666 or root fallback)
         if (cfg.governor != null && !cfg.governor.isEmpty()) {
-            File govFile = new File(CPU_GOVERNOR);
-            if (govFile.exists() && govFile.canWrite()) {
-                writeNode(CPU_GOVERNOR, cfg.governor);
-            }
+            writeCpuGovernor(cfg.governor);
         }
 
-        // GPU frequency and tempctrl
-        boolean gpuOk = writeNode(GPU_MANUAL, String.valueOf(cfg.gpuMhz));
+        // Safe GPU voltage + frequency sequencing + tempctrl
+        boolean gpuOk = writeGpuFreqSafe(cfg.gpuMhz);
         boolean gpuTempOk = writeNode(GPU_TEMPCTRL, cfg.gpuTempCtrl ? "1" : "0");
         if (!gpuOk || !gpuTempOk) {
             allOk = false;
@@ -526,9 +570,9 @@ public final class SysfsHelper {
             details.append("RAM write err; ");
         }
 
-        // Thermal trip points (clamped safely to 50..98°C; critical 110°C untouched)
-        int trip0 = Math.max(50, Math.min(98, cfg.thermalTrip0));
-        int trip1 = Math.min(trip0 + (trip0 == 88 ? 8 : 10), 100);
+        // Thermal trip points (Trip1 strictly capped at 94 C, below RO trip_point_2_temp = 95 C)
+        int trip0 = Math.max(ThermalConfig.THERMAL_MIN, Math.min(ThermalConfig.THERMAL_MAX, cfg.thermalTrip0));
+        int trip1 = Math.max(trip0 + 2, Math.min(ThermalConfig.TRIP1_MAX, cfg.thermalTrip1));
         boolean t0Ok = writeNode(THERMAL_TRIP_0, String.valueOf(trip0));
         boolean t1Ok = writeNode(THERMAL_TRIP_1, String.valueOf(trip1));
         if (!t0Ok || !t1Ok) {
@@ -541,6 +585,7 @@ public final class SysfsHelper {
         int liveCpuKhz = readCpuMaxKhz();
         int liveRoomageKhz = readRoomageMaxKhz();
         int liveGpuMhz = readGpuMhz();
+        int liveGpuMv = readGpuVoltageMv();
         int liveRamMin = readDdrMinKhz();
         int liveRamMax = readDdrMaxKhz();
         int liveTrip0 = readTrip0C();
@@ -557,10 +602,11 @@ public final class SysfsHelper {
                 && liveTrip1 == trip1;
 
         String summary = String.format(
-                "CPU %d-%d MHz | GPU %d MHz | RAM %d-%d MHz | Trip %d/%d°C",
+                "CPU %d-%d MHz | GPU %d MHz @ %d mV | RAM %d-%d MHz | Trip %d/%d°C",
                 liveCpuMin > 0 ? liveCpuMin / 1000 : -1,
                 liveCpuKhz > 0 ? liveCpuKhz / 1000 : -1,
                 liveGpuMhz,
+                liveGpuMv,
                 liveRamMin > 0 ? liveRamMin / 1000 : -1,
                 liveRamMax > 0 ? liveRamMax / 1000 : -1,
                 liveTrip0,

@@ -38,17 +38,18 @@ public class MainActivity extends Activity {
     private TextView tvBatDetails;
     private Button btnBoostCharge;
 
-    // Profile cards
+    // Profile cards (2x2 Grid)
     private View cardCool;
     private View cardBalanced;
     private View cardGaming;
+    private View cardExtreme;
 
     // CPU Min/Max SeekBars
     private TextView tvCpuRangeLabel;
     private SeekBar seekCpuMin;
     private SeekBar seekCpuMax;
 
-    // GPU chips (144, 240, 312, 384, 408)
+    // GPU chips (144, 252, 384, 408, 456, 504)
     private Button[] gpuButtons;
 
     // RAM Min/Max SeekBars
@@ -143,6 +144,7 @@ public class MainActivity extends Activity {
         cardCool = findViewById(R.id.card_profile_cool);
         cardBalanced = findViewById(R.id.card_profile_balanced);
         cardGaming = findViewById(R.id.card_profile_gaming);
+        cardExtreme = findViewById(R.id.card_profile_extreme);
 
         tvCpuRangeLabel = (TextView) findViewById(R.id.tv_cpu_range_label);
         seekCpuMin = (SeekBar) findViewById(R.id.seek_cpu_min);
@@ -152,10 +154,11 @@ public class MainActivity extends Activity {
 
         gpuButtons = new Button[] {
                 (Button) findViewById(R.id.btn_gpu_144),
-                (Button) findViewById(R.id.btn_gpu_240),
-                (Button) findViewById(R.id.btn_gpu_312),
+                (Button) findViewById(R.id.btn_gpu_252),
                 (Button) findViewById(R.id.btn_gpu_384),
-                (Button) findViewById(R.id.btn_gpu_408)
+                (Button) findViewById(R.id.btn_gpu_408),
+                (Button) findViewById(R.id.btn_gpu_456),
+                (Button) findViewById(R.id.btn_gpu_504)
         };
 
         tvRamRangeLabel = (TextView) findViewById(R.id.tv_ram_range_label);
@@ -228,7 +231,7 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 config = ThermalConfig.profileBalanced(config.applyOnBoot, config.gpuTempCtrl, config.boostCharge900);
                 syncControlsFromConfig();
-                applyAndReport("Balanced (Daily)");
+                applyAndReport("Balanced");
             }
         });
 
@@ -238,6 +241,15 @@ public class MainActivity extends Activity {
                 config = ThermalConfig.profileGaming(config.applyOnBoot, config.gpuTempCtrl, config.boostCharge900);
                 syncControlsFromConfig();
                 applyAndReport("Max Gaming");
+            }
+        });
+
+        cardExtreme.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                config = ThermalConfig.profileExtreme(config.applyOnBoot, config.gpuTempCtrl, config.boostCharge900);
+                syncControlsFromConfig();
+                applyAndReport("Extreme 1.5G");
             }
         });
 
@@ -345,10 +357,11 @@ public class MainActivity extends Activity {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 int t0 = ThermalConfig.THERMAL_MIN + progress;
-                int t1 = Math.min(t0 + (t0 == 88 ? 8 : 10), 100);
+                int t1 = ThermalConfig.computeTrip1(t0);
                 tvThermalLabel.setText("Trip0: " + t0 + "°C  •  Trip1: " + t1 + "°C");
                 if (fromUser && !updatingUi) {
                     config.thermalTrip0 = t0;
+                    config.thermalTrip1 = t1;
                     config.activeProfile = ThermalConfig.detectProfile(config);
                     updateProfileHighlights();
                 }
@@ -513,7 +526,7 @@ public class MainActivity extends Activity {
 
         int clamped = Math.max(ThermalConfig.THERMAL_MIN, Math.min(ThermalConfig.THERMAL_MAX, config.thermalTrip0));
         seekThermal.setProgress(clamped - ThermalConfig.THERMAL_MIN);
-        int t1 = Math.min(clamped + (clamped == 88 ? 8 : 10), 100);
+        int t1 = Math.min(ThermalConfig.TRIP1_MAX, Math.max(clamped + 2, config.thermalTrip1));
         tvThermalLabel.setText("Trip0: " + clamped + "°C  •  Trip1: " + t1 + "°C");
 
         switchBoot.setChecked(config.applyOnBoot);
@@ -563,9 +576,12 @@ public class MainActivity extends Activity {
                 ThermalConfig.PROFILE_BALANCED.equals(p) ? R.drawable.bg_chip_active_cyan : R.drawable.bg_card);
         cardGaming.setBackgroundResource(
                 ThermalConfig.PROFILE_GAMING.equals(p) ? R.drawable.bg_chip_active_orange : R.drawable.bg_card);
+        cardExtreme.setBackgroundResource(
+                ThermalConfig.PROFILE_EXTREME.equals(p) ? R.drawable.bg_chip_active_red : R.drawable.bg_card);
     }
 
     private void applyAndReport(String label) {
+        config.userSavedProfile = true;
         SysfsHelper.ApplyResult res = SysfsHelper.applyConfig(config);
         config.save(this);
         updateTelemetry();
@@ -618,7 +634,17 @@ public class MainActivity extends Activity {
           .append(" MHz");
         tvCpuValue.setText(sb.toString());
 
-        tvGpuValue.setText(gpuMhz > 0 ? gpuMhz + " MHz" : "— MHz");
+        int gpuMv = SysfsHelper.readGpuVoltageMv();
+        sb.setLength(0);
+        if (gpuMhz > 0) {
+            sb.append(gpuMhz).append(" MHz");
+            if (gpuMv > 0) {
+                sb.append(" @ ").append(gpuMv).append("mV");
+            }
+        } else {
+            sb.append("— MHz");
+        }
+        tvGpuValue.setText(sb.toString());
         tvRamValue.setText(ramCur > 0 ? (ramCur / 1000) + " MHz" : "— MHz");
 
         sb.setLength(0);
